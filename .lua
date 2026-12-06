@@ -1,4 +1,4 @@
--- POWERS NATURAL FISICS
+-- POWERS NATURAL FISICS v2
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -6,26 +6,29 @@ local Workspace = game:GetService("Workspace")
 
 local player = Players.LocalPlayer
 
--- Quitar GUI anterior si existe
 local guiParent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
 local old = guiParent:FindFirstChild("PowersNaturalFisics")
 if old then old:Destroy() end
 
--- Intentar ampliar el radio de simulación (para controlar más bloques)
-pcall(function()
-	if sethiddenproperty then
-		sethiddenproperty(player, "SimulationRadius", math.huge)
-		sethiddenproperty(player, "MaxSimulationRadius", math.huge)
-	end
-end)
+-- Ampliar el radio de simulación para controlar bloques lejanos
+local function boostSimulation()
+	pcall(function()
+		if sethiddenproperty then
+			sethiddenproperty(player, "SimulationRadius", math.huge)
+			sethiddenproperty(player, "MaxSimulationRadius", math.huge)
+		end
+	end)
+end
+boostSimulation()
 
 ----------------------------------------------------------------
 -- ESTADO
 ----------------------------------------------------------------
 local active = false
-local power = 50 -- 0 a 100
-local controlled = {} -- [part] = {att = Attachment, ao = AlignPosition, offset, speed, angle}
+local power = 50
+local controlled = {}
 local connection
+local rescanTimer = 0
 
 ----------------------------------------------------------------
 -- GUI
@@ -36,8 +39,8 @@ gui.ResetOnSpawn = false
 gui.Parent = guiParent
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 280, 0, 190)
-frame.Position = UDim2.new(0.5, -140, 0.4, 0)
+frame.Size = UDim2.new(0, 280, 0, 250)
+frame.Position = UDim2.new(0.5, -140, 0.35, 0)
 frame.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -82,9 +85,20 @@ attractBtn.TextSize = 18
 attractBtn.Parent = frame
 Instance.new("UICorner", attractBtn).CornerRadius = UDim.new(0, 10)
 
+local unanchorBtn = Instance.new("TextButton")
+unanchorBtn.Size = UDim2.new(1, -30, 0, 46)
+unanchorBtn.Position = UDim2.new(0, 15, 0, 104)
+unanchorBtn.BackgroundColor3 = Color3.fromRGB(230, 140, 20)
+unanchorBtn.Text = "Desanclar bloques"
+unanchorBtn.TextColor3 = Color3.new(1, 1, 1)
+unanchorBtn.Font = Enum.Font.GothamBold
+unanchorBtn.TextSize = 18
+unanchorBtn.Parent = frame
+Instance.new("UICorner", unanchorBtn).CornerRadius = UDim.new(0, 10)
+
 local powerLabel = Instance.new("TextLabel")
 powerLabel.Size = UDim2.new(1, -30, 0, 24)
-powerLabel.Position = UDim2.new(0, 15, 0, 108)
+powerLabel.Position = UDim2.new(0, 15, 0, 164)
 powerLabel.BackgroundTransparency = 1
 powerLabel.Text = "Potencia: 50%"
 powerLabel.TextColor3 = Color3.new(1, 1, 1)
@@ -95,7 +109,7 @@ powerLabel.Parent = frame
 
 local bar = Instance.new("Frame")
 bar.Size = UDim2.new(1, -30, 0, 14)
-bar.Position = UDim2.new(0, 15, 0, 140)
+bar.Position = UDim2.new(0, 15, 0, 196)
 bar.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
 bar.BorderSizePixel = 0
 bar.Parent = frame
@@ -119,7 +133,7 @@ Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
 
 local hint = Instance.new("TextLabel")
 hint.Size = UDim2.new(1, -30, 0, 16)
-hint.Position = UDim2.new(0, 15, 0, 164)
+hint.Position = UDim2.new(0, 15, 0, 224)
 hint.BackgroundTransparency = 1
 hint.Text = "Arrastra la barra para subir o bajar"
 hint.TextColor3 = Color3.fromRGB(150, 150, 170)
@@ -128,36 +142,66 @@ hint.TextSize = 11
 hint.Parent = frame
 
 ----------------------------------------------------------------
--- LÓGICA DE BLOQUES
+-- UTILIDADES
 ----------------------------------------------------------------
 local function getRoot()
 	local char = player.Character
 	return char and char:FindFirstChild("HumanoidRootPart")
 end
 
-local function isValidPart(part)
-	if not part:IsA("BasePart") then return false end
-	if part.Anchored then return false end
-	if part.Name == "HumanoidRootPart" then return false end
-	if player.Character and part:IsDescendantOf(player.Character) then return false end
-	-- ignorar partes de otros jugadores
+local function isCharacterPart(part)
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character and part:IsDescendantOf(plr.Character) then return false end
+		if plr.Character and part:IsDescendantOf(plr.Character) then
+			return true
+		end
 	end
-	if part.Size.Magnitude > 60 then return false end
+	return false
+end
+
+-- Evita tocar el suelo/mapa gigante para que no se caiga todo
+local function isTooBig(part)
+	return part.Size.Magnitude > 60
+end
+
+local function isMovable(part)
+	if not part:IsA("BasePart") then return false end
+	if part:IsA("Terrain") then return false end
+	if part.Anchored then return false end
+	if isCharacterPart(part) then return false end
+	if isTooBig(part) then return false end
 	return true
 end
 
-local function releasePart(part, data)
-	pcall(function()
-		if data.ao then data.ao:Destroy() end
-		if data.att then data.att:Destroy() end
-		if data.att0 then data.att0:Destroy() end
-		part.CanCollide = data.cc
-	end)
+----------------------------------------------------------------
+-- DESANCLAR BLOQUES
+----------------------------------------------------------------
+local function unanchorAll()
+	local count = 0
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and not obj:IsA("Terrain")
+			and obj.Anchored and not isCharacterPart(obj) and not isTooBig(obj) then
+			pcall(function()
+				obj.Anchored = false
+				count += 1
+			end)
+		end
+	end
+	return count
 end
 
-local function capturePart(part, index, total)
+unanchorBtn.MouseButton1Click:Connect(function()
+	boostSimulation()
+	local n = unanchorAll()
+	unanchorBtn.Text = "Desanclados: " .. n
+	task.delay(1.5, function()
+		if unanchorBtn.Parent then unanchorBtn.Text = "Desanclar bloques" end
+	end)
+end)
+
+----------------------------------------------------------------
+-- AURA DE BLOQUES
+----------------------------------------------------------------
+local function capturePart(part)
 	if controlled[part] then return end
 	local data = {}
 	data.cc = part.CanCollide
@@ -178,42 +222,66 @@ local function capturePart(part, index, total)
 	data.att = att
 	data.ao = ao
 	data.angle = math.random() * math.pi * 2
-	data.radius = math.random(40, 100) / 10 -- 4 a 10 studs
+	data.radius = math.random(40, 100) / 10
 	data.height = math.random(-30, 50) / 10
 	data.speed = math.random(8, 16) / 10
 	controlled[part] = data
 end
 
+local function releasePart(part, data)
+	pcall(function()
+		if data.ao then data.ao:Destroy() end
+		if data.att then data.att:Destroy() end
+		part.CanCollide = data.cc
+	end)
+end
+
+local function scanAndCapture()
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if isMovable(obj) then
+			capturePart(obj)
+		end
+	end
+end
+
 local function startAura()
 	active = true
+	boostSimulation()
 	attractBtn.Text = "Soltar bloques"
 	attractBtn.BackgroundColor3 = Color3.fromRGB(200, 70, 70)
 
-	local count = 0
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if isValidPart(obj) then
-			count += 1
-			capturePart(obj, count, 0)
-		end
-	end
+	scanAndCapture()
 
 	connection = RunService.Heartbeat:Connect(function(dt)
 		local root = getRoot()
 		if not root then return end
 		local p = power / 100
+
+		-- Re-escanear cada 2 s por si hay bloques nuevos (o recién desanclados)
+		rescanTimer += dt
+		if rescanTimer >= 2 then
+			rescanTimer = 0
+			boostSimulation()
+			scanAndCapture()
+		end
+
 		for part, data in pairs(controlled) do
 			if part.Parent then
-				-- la potencia controla velocidad de giro, fuerza y radio
 				data.angle += dt * data.speed * (1 + p * 6)
 				local radius = data.radius * (0.6 + p * 0.8)
-				local pos = root.Position + Vector3.new(
+				local target = root.Position + Vector3.new(
 					math.cos(data.angle) * radius,
 					data.height + math.sin(data.angle * 2) * 0.8,
 					math.sin(data.angle) * radius
 				)
-				data.ao.Position = pos
-				data.ao.MaxVelocity = 20 + p * 180
-				data.ao.Responsiveness = 20 + p * 180
+				data.ao.Position = target
+
+				-- Si está lejos, viaja mucho más rápido hacia ti
+				local dist = (part.Position - target).Magnitude
+				local baseSpeed = 20 + p * 180
+				data.ao.MaxVelocity = math.max(baseSpeed, dist * 4, 150)
+				data.ao.Responsiveness = 200
+
 				part.AssemblyAngularVelocity = Vector3.new(0, 5 + p * 25, 0)
 			else
 				controlled[part] = nil
