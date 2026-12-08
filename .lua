@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local AssetService = game:GetService("AssetService")
 local Workspace = game:GetService("Workspace")
+local HttpService = game:GetService("HttpService")
 
 local lp = Players.LocalPlayer
 local playerGui = lp:WaitForChild("PlayerGui")
@@ -15,6 +16,10 @@ local AURA_MIN, AURA_MAX = 5, 60
 local AURA_RANGE_STUDS = 220
 local MAX_PARTS = 300
 local RESCAN_INTERVAL = 0.35
+local SAVE_FILE = "VeniceAdmin_savedPlayers.json"
+
+local WHITE = Color3.fromRGB(255, 255, 255)
+local hasFileIO = typeof(writefile) == "function" and typeof(readfile) == "function"
 
 Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	camera = Workspace.CurrentCamera
@@ -87,7 +92,7 @@ TitleLabel.Position = UDim2.new(0, 12, 0, 0)
 TitleLabel.Size = UDim2.new(0.72, 0, 1, 0)
 TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.Text = "Menú de Poderes & Anim"
-TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextColor3 = WHITE
 TitleLabel.TextSize = 14
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = TopBar
@@ -98,7 +103,7 @@ MinButton.Position = UDim2.new(1, -34, 0.5, -12)
 MinButton.Size = UDim2.new(0, 26, 0, 26)
 MinButton.Font = Enum.Font.GothamBold
 MinButton.Text = "-"
-MinButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinButton.TextColor3 = WHITE
 MinButton.TextSize = 16
 MinButton.Parent = TopBar
 corner(MinButton, 6)
@@ -136,7 +141,7 @@ local function createButton(text, color, order)
 	btn.Size = UDim2.new(1, -6, 0, 36)
 	btn.Font = Enum.Font.GothamSemibold
 	btn.Text = text
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextColor3 = WHITE
 	btn.TextSize = 13
 	btn.LayoutOrder = order
 	btn.Parent = ScrollFrame
@@ -237,33 +242,73 @@ local function stopAllAnimations(restorePack)
 end
 
 -- ==========================================
--- PODERES: FLING
+-- PODERES: FLING (panel negro original)
 -- ==========================================
 createSectionTitle("--- PODERES ESPECIALES ---", 1)
 
-local FlingButton = createButton("Touch Fling: OFF", Color3.fromRGB(170, 45, 45), 2)
-local flingOn = false
+local FlingPanel = Instance.new("Frame")
+FlingPanel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+FlingPanel.BorderColor3 = WHITE
+FlingPanel.BorderSizePixel = 2
+FlingPanel.Size = UDim2.new(1, -6, 0, 96)
+FlingPanel.LayoutOrder = 2
+FlingPanel.Parent = ScrollFrame
 
-FlingButton.MouseButton1Click:Connect(function()
-	flingOn = not flingOn
-	FlingButton.Text = flingOn and "Touch Fling: ON" or "Touch Fling: OFF"
-	FlingButton.BackgroundColor3 = flingOn and Color3.fromRGB(45, 170, 75) or Color3.fromRGB(170, 45, 45)
+local FlingTitle = Instance.new("TextLabel")
+FlingTitle.BackgroundTransparency = 1
+FlingTitle.Position = UDim2.new(0, 8, 0, 2)
+FlingTitle.Size = UDim2.new(1, -16, 0, 34)
+FlingTitle.Font = Enum.Font.SourceSans
+FlingTitle.Text = "Touch Fling"
+FlingTitle.TextColor3 = WHITE
+FlingTitle.TextSize = 24
+FlingTitle.TextXAlignment = Enum.TextXAlignment.Left
+FlingTitle.Parent = FlingPanel
+
+local FlingToggle = Instance.new("TextButton")
+FlingToggle.Active = true
+FlingToggle.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+FlingToggle.BorderColor3 = WHITE
+FlingToggle.BorderSizePixel = 2
+FlingToggle.Position = UDim2.new(0, 8, 0, 46)
+FlingToggle.Size = UDim2.new(1, -16, 0, 40)
+FlingToggle.Font = Enum.Font.SourceSans
+FlingToggle.Text = "OFF"
+FlingToggle.TextColor3 = WHITE
+FlingToggle.TextSize = 26
+FlingToggle.Parent = FlingPanel
+
+local hiddenfling = false
+
+FlingToggle.MouseButton1Click:Connect(function()
+	hiddenfling = not hiddenfling
+	FlingToggle.Text = hiddenfling and "ON" or "OFF"
+	FlingToggle.TextColor3 = hiddenfling and Color3.fromRGB(120, 255, 140) or WHITE
 end)
 
 task.spawn(function()
-	local jitter = 0.1
+	local hrp, c, vel, movel = nil, nil, nil, 0.1
+
 	while true do
-		RunService.RenderStepped:Wait()
-		if flingOn then
-			local char = lp.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if hrp then
-				local vel = hrp.AssemblyLinearVelocity
+		RunService.Heartbeat:Wait()
+		if hiddenfling then
+			while hiddenfling and not (c and c.Parent and hrp and hrp.Parent) do
+				RunService.Heartbeat:Wait()
+				c = lp.Character
+				hrp = c and c:FindFirstChild("HumanoidRootPart")
+			end
+
+			if hiddenfling and hrp then
+				vel = hrp.AssemblyLinearVelocity
 				hrp.AssemblyLinearVelocity = vel * 10000 + Vector3.new(0, 10000, 0)
+				RunService.RenderStepped:Wait()
+				if c and c.Parent and hrp and hrp.Parent then
+					hrp.AssemblyLinearVelocity = vel
+				end
 				RunService.Stepped:Wait()
-				if hrp.Parent then
-					hrp.AssemblyLinearVelocity = vel + Vector3.new(0, jitter, 0)
-					jitter = -jitter
+				if c and c.Parent and hrp and hrp.Parent then
+					hrp.AssemblyLinearVelocity = vel + Vector3.new(0, movel, 0)
+					movel = movel * -1
 				end
 			end
 		end
@@ -310,8 +355,9 @@ local function stopFly()
 	if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
 end
 
-FlyButton.MouseButton1Click:Connect(function()
-	flying = not flying
+local function setFlying(state)
+	if flying == state then return end
+	flying = state
 	FlyButton.Text = flying and "Fly (Volar): ON" or "Fly (Volar): OFF"
 	FlyButton.BackgroundColor3 = flying and Color3.fromRGB(45, 170, 75) or Color3.fromRGB(170, 45, 45)
 	UpButton.Visible = flying
@@ -337,6 +383,10 @@ FlyButton.MouseButton1Click:Connect(function()
 		stopFly()
 		flyUp, flyDown = false, false
 	end
+end
+
+FlyButton.MouseButton1Click:Connect(function()
+	setFlying(not flying)
 end)
 
 RunService.RenderStepped:Connect(function()
@@ -683,6 +733,277 @@ for i, pack in ipairs(PacksList) do
 		end)
 	end)
 end
+
+-- ==========================================
+-- JUGADORES: TP + GUARDADO
+-- ==========================================
+createSectionTitle("--- JUGADORES (TP) ---", 40)
+
+local PlayerCountLabel = Instance.new("TextLabel")
+PlayerCountLabel.BackgroundTransparency = 1
+PlayerCountLabel.Size = UDim2.new(1, -6, 0, 18)
+PlayerCountLabel.Font = Enum.Font.Gotham
+PlayerCountLabel.Text = "Jugadores: 0"
+PlayerCountLabel.TextColor3 = Color3.fromRGB(150, 160, 190)
+PlayerCountLabel.TextSize = 11
+PlayerCountLabel.TextXAlignment = Enum.TextXAlignment.Left
+PlayerCountLabel.LayoutOrder = 41
+PlayerCountLabel.Parent = ScrollFrame
+
+local PlayerListHolder = Instance.new("Frame")
+PlayerListHolder.BackgroundTransparency = 1
+PlayerListHolder.Size = UDim2.new(1, -6, 0, 0)
+PlayerListHolder.AutomaticSize = Enum.AutomaticSize.Y
+PlayerListHolder.LayoutOrder = 42
+PlayerListHolder.Parent = ScrollFrame
+
+local PlayerListLayout = Instance.new("UIListLayout")
+PlayerListLayout.Padding = UDim.new(0, 5)
+PlayerListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+PlayerListLayout.Parent = PlayerListHolder
+
+local SavedPlayers = {}
+
+local function isSaved(name)
+	for _, n in ipairs(SavedPlayers) do
+		if n == name then return true end
+	end
+	return false
+end
+
+local function persistSaved()
+	if not hasFileIO then return end
+	pcall(function()
+		writefile(SAVE_FILE, HttpService:JSONEncode(SavedPlayers))
+	end)
+end
+
+local function loadSaved()
+	if not hasFileIO then return end
+	local ok, raw = pcall(function()
+		if isfile and isfile(SAVE_FILE) then
+			return readfile(SAVE_FILE)
+		end
+	end)
+	if not ok or not raw or raw == "" then return end
+	local ok2, decoded = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if ok2 and type(decoded) == "table" then
+		for _, n in ipairs(decoded) do
+			if type(n) == "string" and not isSaved(n) then
+				SavedPlayers[#SavedPlayers + 1] = n
+			end
+		end
+	end
+end
+
+local function toggleSaved(name)
+	if isSaved(name) then
+		for i = #SavedPlayers, 1, -1 do
+			if SavedPlayers[i] == name then
+				table.remove(SavedPlayers, i)
+			end
+		end
+	else
+		SavedPlayers[#SavedPlayers + 1] = name
+	end
+	persistSaved()
+end
+
+local rebuildPlayers
+local rebuildSaved
+
+local function teleportTo(player)
+	if not player then return end
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local tchar = player.Character
+	local thrp = tchar and tchar:FindFirstChild("HumanoidRootPart")
+	if not hrp or not thrp then
+		setStatus("TP: objetivo sin personaje", Color3.fromRGB(255, 170, 90))
+		return
+	end
+	if player == lp then return end
+
+	setFlying(false)
+	pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		char:PivotTo(thrp.CFrame * CFrame.new(0, 0, 3))
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end)
+	setStatus("TP → " .. player.Name, Color3.fromRGB(100, 255, 130))
+end
+
+local function createRow(holder, order, name, isLocal, online, onTp, onStar, starred)
+	local row = Instance.new("Frame")
+	row.BackgroundTransparency = 1
+	row.Size = UDim2.new(1, 0, 0, 32)
+	row.LayoutOrder = order
+	row.Parent = holder
+
+	local tp = Instance.new("TextButton")
+	tp.Active = true
+	tp.BackgroundColor3 = online
+		and (isLocal and Color3.fromRGB(70, 70, 95) or Color3.fromRGB(45, 75, 130))
+		or Color3.fromRGB(50, 50, 60)
+	tp.Size = UDim2.new(1, -34, 1, 0)
+	tp.Font = Enum.Font.GothamSemibold
+	tp.Text = (isLocal and "• " or "→ ") .. name
+	tp.TextColor3 = online and WHITE or Color3.fromRGB(150, 150, 160)
+	tp.TextSize = 12
+	tp.TextXAlignment = Enum.TextXAlignment.Left
+	tp.Parent = row
+	corner(tp, 6)
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.Parent = tp
+
+	tp.MouseButton1Click:Connect(function()
+		onTp()
+	end)
+
+	local star = Instance.new("TextButton")
+	star.Active = true
+	star.AnchorPoint = Vector2.new(1, 0)
+	star.BackgroundColor3 = starred and Color3.fromRGB(150, 120, 20) or Color3.fromRGB(45, 45, 55)
+	star.Position = UDim2.new(1, 0, 0, 0)
+	star.Size = UDim2.new(0, 30, 1, 0)
+	star.Font = Enum.Font.GothamBold
+	star.Text = starred and "★" or "☆"
+	star.TextColor3 = starred and Color3.fromRGB(255, 230, 120) or Color3.fromRGB(200, 200, 210)
+	star.TextSize = 16
+	star.Parent = row
+	corner(star, 6)
+
+	star.MouseButton1Click:Connect(function()
+		onStar()
+	end)
+end
+
+rebuildPlayers = function()
+	for _, child in ipairs(PlayerListHolder:GetChildren()) do
+		if child:IsA("Frame") then child:Destroy() end
+	end
+
+	local list = Players:GetPlayers()
+	table.sort(list, function(a, b)
+		if a == lp then return true end
+		if b == lp then return false end
+		return a.Name:lower() < b.Name:lower()
+	end)
+
+	PlayerCountLabel.Text = "Jugadores: " .. #list
+
+	for index, plr in ipairs(list) do
+		createRow(
+			PlayerListHolder,
+			index,
+			plr.Name,
+			plr == lp,
+			true,
+			function() teleportTo(plr) end,
+			function()
+				toggleSaved(plr.Name)
+				rebuildPlayers()
+				rebuildSaved()
+			end,
+			isSaved(plr.Name)
+		)
+	end
+end
+
+createSectionTitle("--- GUARDADOS ---", 50)
+
+local SavedCountLabel = Instance.new("TextLabel")
+SavedCountLabel.BackgroundTransparency = 1
+SavedCountLabel.Size = UDim2.new(1, -6, 0, 18)
+SavedCountLabel.Font = Enum.Font.Gotham
+SavedCountLabel.Text = hasFileIO and "Guardados: 0 (persistente)" or "Guardados: 0 (solo sesión)"
+SavedCountLabel.TextColor3 = Color3.fromRGB(150, 160, 190)
+SavedCountLabel.TextSize = 11
+SavedCountLabel.TextXAlignment = Enum.TextXAlignment.Left
+SavedCountLabel.LayoutOrder = 51
+SavedCountLabel.Parent = ScrollFrame
+
+local SavedListHolder = Instance.new("Frame")
+SavedListHolder.BackgroundTransparency = 1
+SavedListHolder.Size = UDim2.new(1, -6, 0, 0)
+SavedListHolder.AutomaticSize = Enum.AutomaticSize.Y
+SavedListHolder.LayoutOrder = 52
+SavedListHolder.Parent = ScrollFrame
+
+local SavedListLayout = Instance.new("UIListLayout")
+SavedListLayout.Padding = UDim.new(0, 5)
+SavedListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+SavedListLayout.Parent = SavedListHolder
+
+rebuildSaved = function()
+	for _, child in ipairs(SavedListHolder:GetChildren()) do
+		if child:IsA("Frame") then child:Destroy() end
+	end
+
+	SavedCountLabel.Text = (hasFileIO and "Guardados: " or "Guardados: ") .. #SavedPlayers
+		.. (hasFileIO and " (persistente)" or " (solo sesión)")
+
+	if #SavedPlayers == 0 then
+		local empty = Instance.new("TextLabel")
+		empty.BackgroundTransparency = 1
+		empty.Size = UDim2.new(1, 0, 0, 24)
+		empty.Font = Enum.Font.Gotham
+		empty.Text = "  Sin usuarios guardados"
+		empty.TextColor3 = Color3.fromRGB(120, 125, 140)
+		empty.TextSize = 11
+		empty.TextXAlignment = Enum.TextXAlignment.Left
+		empty.LayoutOrder = 1
+		empty.Parent = SavedListHolder
+		return
+	end
+
+	for index, name in ipairs(SavedPlayers) do
+		local online = Players:FindFirstChild(name)
+		createRow(
+			SavedListHolder,
+			index,
+			name,
+			false,
+			online ~= nil,
+			function()
+				if online then
+					teleportTo(online)
+				else
+					setStatus("TP: " .. name .. " no está en el servidor", Color3.fromRGB(255, 170, 90))
+				end
+			end,
+			function()
+				toggleSaved(name)
+				rebuildSaved()
+				rebuildPlayers()
+			end,
+			true
+		)
+	end
+end
+
+loadSaved()
+rebuildPlayers()
+rebuildSaved()
+
+Players.PlayerAdded:Connect(function(plr)
+	task.wait(0.6)
+	if not plr.Parent then return end
+	rebuildPlayers()
+	rebuildSaved()
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	task.defer(function()
+		rebuildPlayers()
+		rebuildSaved()
+	end)
+end)
 
 -- ==========================================
 -- REAPARICIÓN
