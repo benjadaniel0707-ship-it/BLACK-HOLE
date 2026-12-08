@@ -1,3 +1,5 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -5,9 +7,22 @@ local AssetService = game:GetService("AssetService")
 local Workspace = game:GetService("Workspace")
 
 local lp = Players.LocalPlayer
+local playerGui = lp:WaitForChild("PlayerGui")
 local camera = Workspace.CurrentCamera
 
--- Listas de IDs del Catálogo
+local FLY_SPEED = 60
+local AURA_MIN, AURA_MAX = 5, 60
+local AURA_RANGE_STUDS = 220
+local MAX_PARTS = 300
+local RESCAN_INTERVAL = 0.35
+
+Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	camera = Workspace.CurrentCamera
+end)
+
+local oldGui = playerGui:FindFirstChild("UltimateAdminMenu")
+if oldGui then oldGui:Destroy() end
+
 local EmotesList = {
 	{Name = "Quad Punch", Id = 94235564114426},
 	{Name = "Raiden Punch Loop", Id = 115203580644128},
@@ -27,45 +42,49 @@ local PacksList = {
 }
 
 -- ==========================================
--- INTERFAZ GRÁFICA (GUI)
+-- INTERFAZ
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "UltimateAdminMenu"
 ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 999
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = lp:WaitForChild("PlayerGui")
+ScreenGui.Parent = playerGui
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
+MainFrame.Active = true
 MainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
 MainFrame.BorderSizePixel = 0
-MainFrame.Position = UDim2.new(0.04, 0, 0.2, 0)
-MainFrame.Size = UDim2.new(0, 240, 0, 390)
+MainFrame.Position = UDim2.new(0.04, 0, 0.15, 0)
+MainFrame.Size = UDim2.new(0, 240, 0, 400)
 MainFrame.Parent = ScreenGui
 
-local MainCorner = Instance.new("UICorner")
-MainCorner.CornerRadius = UDim.new(0, 10)
-MainCorner.Parent = MainFrame
+local function corner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+corner(MainFrame, 10)
 
 local MainStroke = Instance.new("UIStroke")
 MainStroke.Color = Color3.fromRGB(110, 110, 255)
 MainStroke.Thickness = 1.5
 MainStroke.Parent = MainFrame
 
--- Barra Superior
 local TopBar = Instance.new("Frame")
 TopBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-TopBar.Size = UDim2.new(1, 0, 0, 38)
+TopBar.Size = UDim2.new(1, 0, 0, 40)
 TopBar.Parent = MainFrame
-
-local TopCorner = Instance.new("UICorner")
-TopCorner.CornerRadius = UDim.new(0, 10)
-TopCorner.Parent = TopBar
+corner(TopBar, 10)
 
 local TitleLabel = Instance.new("TextLabel")
 TitleLabel.BackgroundTransparency = 1
 TitleLabel.Position = UDim2.new(0, 12, 0, 0)
-TitleLabel.Size = UDim2.new(0.75, 0, 1, 0)
+TitleLabel.Size = UDim2.new(0.72, 0, 1, 0)
 TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.Text = "Menú de Poderes & Anim"
 TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -75,20 +94,19 @@ TitleLabel.Parent = TopBar
 
 local MinButton = Instance.new("TextButton")
 MinButton.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
-MinButton.Position = UDim2.new(1, -32, 0.5, -12)
-MinButton.Size = UDim2.new(0, 24, 0, 24)
+MinButton.Position = UDim2.new(1, -34, 0.5, -12)
+MinButton.Size = UDim2.new(0, 26, 0, 26)
 MinButton.Font = Enum.Font.GothamBold
 MinButton.Text = "-"
 MinButton.TextColor3 = Color3.fromRGB(255, 255, 255)
 MinButton.TextSize = 16
 MinButton.Parent = TopBar
-Instance.new("UICorner", MinButton).CornerRadius = UDim.new(0, 6)
+corner(MinButton, 6)
 
--- Contenedor con Scroll
 local ScrollFrame = Instance.new("ScrollingFrame")
 ScrollFrame.BackgroundTransparency = 1
-ScrollFrame.Position = UDim2.new(0, 8, 0, 44)
-ScrollFrame.Size = UDim2.new(1, -16, 1, -52)
+ScrollFrame.Position = UDim2.new(0, 8, 0, 46)
+ScrollFrame.Size = UDim2.new(1, -16, 1, -54)
 ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 ScrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
 ScrollFrame.ScrollBarThickness = 4
@@ -113,60 +131,191 @@ end
 
 local function createButton(text, color, order)
 	local btn = Instance.new("TextButton")
+	btn.Active = true
 	btn.BackgroundColor3 = color
-	btn.Size = UDim2.new(1, -6, 0, 32)
+	btn.Size = UDim2.new(1, -6, 0, 36)
 	btn.Font = Enum.Font.GothamSemibold
 	btn.Text = text
 	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 	btn.TextSize = 13
 	btn.LayoutOrder = order
 	btn.Parent = ScrollFrame
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	corner(btn, 6)
 	return btn
 end
 
 -- ==========================================
--- 1. PODERES: FLING, FLY & BLACK HOLE
+-- ESTADO DE ANIMACIÓN
+-- ==========================================
+local StatusAnimLabel = Instance.new("TextLabel")
+StatusAnimLabel.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+StatusAnimLabel.Size = UDim2.new(1, -6, 0, 26)
+StatusAnimLabel.Font = Enum.Font.GothamBold
+StatusAnimLabel.Text = "Estado: OFF (Sin animación)"
+StatusAnimLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+StatusAnimLabel.TextSize = 12
+StatusAnimLabel.LayoutOrder = 11
+StatusAnimLabel.Parent = ScrollFrame
+corner(StatusAnimLabel, 6)
+
+local function setStatus(text, color)
+	StatusAnimLabel.Text = text
+	StatusAnimLabel.TextColor3 = color
+end
+
+local currentTrack = nil
+local activeEmoteButton = nil
+local activePackButton = nil
+local originalCache = {}
+
+local function saveOriginalAnimations(char)
+	if originalCache[char] then return end
+	local animate = char:FindFirstChild("Animate")
+	if not animate then return end
+	local data = {}
+	for _, folder in ipairs(animate:GetChildren()) do
+		if folder:IsA("StringValue") then
+			data[folder.Name] = {}
+			for _, anim in ipairs(folder:GetChildren()) do
+				if anim:IsA("Animation") then
+					data[folder.Name][anim.Name] = anim.AnimationId
+				end
+			end
+		end
+	end
+	originalCache[char] = data
+end
+
+local function restoreOriginalAnimations(char)
+	local data = char and originalCache[char]
+	local animate = char and char:FindFirstChild("Animate")
+	if not data or not animate then return end
+	for folderName, anims in pairs(data) do
+		local folder = animate:FindFirstChild(folderName)
+		if folder then
+			for animName, id in pairs(anims) do
+				local obj = folder:FindFirstChild(animName)
+				if obj then obj.AnimationId = id end
+			end
+		end
+	end
+end
+
+local function stopAllAnimations(restorePack)
+	if currentTrack then
+		pcall(function() currentTrack:Stop() end)
+		currentTrack:Destroy()
+		currentTrack = nil
+	end
+
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+			local p = track.Priority
+			if p == Enum.AnimationPriority.Action or p == Enum.AnimationPriority.Action2
+				or p == Enum.AnimationPriority.Action3 or p == Enum.AnimationPriority.Action4 then
+				pcall(function() track:Stop() end)
+			end
+		end
+	end
+
+	if activeEmoteButton then
+		activeEmoteButton.BackgroundColor3 = Color3.fromRGB(45, 95, 175)
+		activeEmoteButton = nil
+	end
+
+	if restorePack then
+		restoreOriginalAnimations(char)
+		if activePackButton then
+			activePackButton.BackgroundColor3 = Color3.fromRGB(115, 55, 165)
+			activePackButton = nil
+		end
+	end
+
+	setStatus("Estado: OFF (Detenida)", Color3.fromRGB(255, 100, 100))
+end
+
+-- ==========================================
+-- PODERES: FLING
 -- ==========================================
 createSectionTitle("--- PODERES ESPECIALES ---", 1)
 
--- BOTÓN TOUCH FLING
 local FlingButton = createButton("Touch Fling: OFF", Color3.fromRGB(170, 45, 45), 2)
-local hiddenfling = false
-local movel = 0.1
+local flingOn = false
 
 FlingButton.MouseButton1Click:Connect(function()
-	hiddenfling = not hiddenfling
-	FlingButton.Text = hiddenfling and "Touch Fling: ON" or "Touch Fling: OFF"
-	FlingButton.BackgroundColor3 = hiddenfling and Color3.fromRGB(45, 170, 75) or Color3.fromRGB(170, 45, 45)
+	flingOn = not flingOn
+	FlingButton.Text = flingOn and "Touch Fling: ON" or "Touch Fling: OFF"
+	FlingButton.BackgroundColor3 = flingOn and Color3.fromRGB(45, 170, 75) or Color3.fromRGB(170, 45, 45)
 end)
 
-RunService.Heartbeat:Connect(function()
-	if not hiddenfling then return end
-	local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-	if hrp then
-		local vel = hrp.AssemblyLinearVelocity
-		hrp.AssemblyLinearVelocity = vel * 10000 + Vector3.new(0, 10000, 0)
+task.spawn(function()
+	local jitter = 0.1
+	while true do
 		RunService.RenderStepped:Wait()
-		if hrp and hrp.Parent then hrp.AssemblyLinearVelocity = vel end
-		RunService.Stepped:Wait()
-		if hrp and hrp.Parent then
-			hrp.AssemblyLinearVelocity = vel + Vector3.new(0, movel, 0)
-			movel = -movel
+		if flingOn then
+			local char = lp.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				local vel = hrp.AssemblyLinearVelocity
+				hrp.AssemblyLinearVelocity = vel * 10000 + Vector3.new(0, 10000, 0)
+				RunService.Stepped:Wait()
+				if hrp.Parent then
+					hrp.AssemblyLinearVelocity = vel + Vector3.new(0, jitter, 0)
+					jitter = -jitter
+				end
+			end
 		end
 	end
 end)
 
--- BOTÓN FLY (VOLAR LIBREMENTE)
+-- ==========================================
+-- PODERES: FLY
+-- ==========================================
 local FlyButton = createButton("Fly (Volar): OFF", Color3.fromRGB(170, 45, 45), 3)
 local flying = false
-local flySpeed = 60
 local bodyGyro, bodyVelocity
+local flyUp, flyDown = false, false
 
-local function toggleFly()
+local UpButton = createButton("▲ SUBIR (mantener)", Color3.fromRGB(55, 75, 130), 4)
+local DownButton = createButton("▼ BAJAR (mantener)", Color3.fromRGB(55, 75, 130), 5)
+UpButton.Visible = false
+DownButton.Visible = false
+
+local function bindHold(btn, setter)
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			setter(true)
+		end
+	end)
+	btn.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			setter(false)
+		end
+	end)
+	btn.MouseLeave:Connect(function() setter(false) end)
+end
+
+bindHold(UpButton, function(v) flyUp = v end)
+bindHold(DownButton, function(v) flyDown = v end)
+
+local function stopFly()
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then hum.PlatformStand = false end
+	if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
+	if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
+end
+
+FlyButton.MouseButton1Click:Connect(function()
 	flying = not flying
 	FlyButton.Text = flying and "Fly (Volar): ON" or "Fly (Volar): OFF"
 	FlyButton.BackgroundColor3 = flying and Color3.fromRGB(45, 170, 75) or Color3.fromRGB(170, 45, 45)
+	UpButton.Visible = flying
+	DownButton.Visible = flying
 
 	local char = lp.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -185,13 +334,10 @@ local function toggleFly()
 		bodyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
 		bodyVelocity.Parent = hrp
 	else
-		if hum then hum.PlatformStand = false end
-		if bodyGyro then bodyGyro:Destroy() bodyGyro = nil end
-		if bodyVelocity then bodyVelocity:Destroy() bodyVelocity = nil end
+		stopFly()
+		flyUp, flyDown = false, false
 	end
-end
-
-FlyButton.MouseButton1Click:Connect(toggleFly)
+end)
 
 RunService.RenderStepped:Connect(function()
 	if not flying then return end
@@ -200,53 +346,53 @@ RunService.RenderStepped:Connect(function()
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hrp or not hum or not bodyGyro or not bodyVelocity then return end
 
-	bodyGyro.CFrame = camera.CFrame
+	if camera then bodyGyro.CFrame = camera.CFrame end
+
 	local moveDir = Vector3.zero
 
-	-- Movimiento horizontal (funciona en PC y Móvil)
-	if hum.MoveDirection.Magnitude > 0 then
-		local camLook = camera.CFrame.LookVector
-		local camRight = camera.CFrame.RightVector
-		local flatLook = Vector3.new(camLook.X, 0, camLook.Z).Unit
-		local flatRight = Vector3.new(camRight.X, 0, camRight.Z).Unit
-		
-		local forwardAmount = hum.MoveDirection:Dot(flatLook)
-		local rightAmount = hum.MoveDirection:Dot(flatRight)
-		moveDir = (camLook * forwardAmount) + (camRight * rightAmount)
+	if hum.MoveDirection.Magnitude > 0 and camera then
+		local look = camera.CFrame.LookVector
+		local right = camera.CFrame.RightVector
+		moveDir = look * hum.MoveDirection:Dot(look) + right * hum.MoveDirection:Dot(right)
 	end
 
-	-- Subir y bajar en PC
-	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-		moveDir = moveDir + Vector3.new(0, 1, 0)
-	elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
-		moveDir = moveDir - Vector3.new(0, 1, 0)
+	if flyUp then moveDir += Vector3.yAxis end
+	if flyDown then moveDir -= Vector3.yAxis end
+
+	if UserInputService.KeyboardEnabled then
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir += Vector3.yAxis end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveDir -= Vector3.yAxis end
 	end
 
 	if moveDir.Magnitude > 0 then
-		bodyVelocity.Velocity = moveDir.Unit * flySpeed
+		bodyVelocity.Velocity = moveDir.Unit * FLY_SPEED
 	else
 		bodyVelocity.Velocity = Vector3.zero
 	end
 end)
 
--- BOTÓN BLACK HOLE + BARRA DE DISTANCIA (AURA)
-local BlackHoleButton = createButton("Black Hole Aura: OFF", Color3.fromRGB(170, 45, 45), 4)
-local blackHoleActive = false
-local auraRadius = 15 -- Distancia inicial
+-- ==========================================
+-- PODERES: BLACK HOLE + SLIDER
+-- ==========================================
+local BlackHoleButton = createButton("Black Hole Aura: OFF", Color3.fromRGB(170, 45, 45), 6)
+local blackHoleOn = false
+local auraRadius = 15
 local orbitAngle = 0
+local partCache = {}
+local originalCollide = {}
+local rescanTimer = 0
 
--- Interfaz de la Barra Deslizante (Slider)
 local SliderContainer = Instance.new("Frame")
 SliderContainer.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
-SliderContainer.Size = UDim2.new(1, -6, 0, 44)
-SliderContainer.LayoutOrder = 5
+SliderContainer.Size = UDim2.new(1, -6, 0, 52)
+SliderContainer.LayoutOrder = 7
 SliderContainer.Parent = ScrollFrame
-Instance.new("UICorner", SliderContainer).CornerRadius = UDim.new(0, 6)
+corner(SliderContainer, 6)
 
 local RadiusLabel = Instance.new("TextLabel")
 RadiusLabel.BackgroundTransparency = 1
 RadiusLabel.Position = UDim2.new(0, 8, 0, 2)
-RadiusLabel.Size = UDim2.new(1, -16, 0, 18)
+RadiusLabel.Size = UDim2.new(1, -16, 0, 20)
 RadiusLabel.Font = Enum.Font.Gotham
 RadiusLabel.Text = "Distancia del Aura: 15 studs"
 RadiusLabel.TextColor3 = Color3.fromRGB(220, 220, 255)
@@ -256,280 +402,262 @@ RadiusLabel.Parent = SliderContainer
 
 local SliderBar = Instance.new("Frame")
 SliderBar.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
-SliderBar.Position = UDim2.new(0, 10, 0, 26)
-SliderBar.Size = UDim2.new(1, -20, 0, 8)
+SliderBar.Position = UDim2.new(0, 12, 0, 32)
+SliderBar.Size = UDim2.new(1, -24, 0, 10)
 SliderBar.Parent = SliderContainer
-Instance.new("UICorner", SliderBar).CornerRadius = UDim.new(1, 0)
+corner(SliderBar, 5)
 
 local SliderFill = Instance.new("Frame")
 SliderFill.BackgroundColor3 = Color3.fromRGB(110, 110, 255)
-SliderFill.Size = UDim2.new(0.2, 0, 1, 0)
+SliderFill.Size = UDim2.new(0.18, 0, 1, 0)
 SliderFill.Parent = SliderBar
-Instance.new("UICorner", SliderFill).CornerRadius = UDim.new(1, 0)
+corner(SliderFill, 5)
+
+local Knob = Instance.new("Frame")
+Knob.AnchorPoint = Vector2.new(0.5, 0.5)
+Knob.BackgroundColor3 = Color3.fromRGB(235, 235, 255)
+Knob.Position = UDim2.new(0.18, 0, 0.5, 0)
+Knob.Size = UDim2.fromOffset(18, 18)
+Knob.Parent = SliderBar
+corner(Knob, 9)
 
 local draggingSlider = false
+
 local function updateSlider(input)
-	local pos = math.clamp((input.Position.X - SliderBar.AbsolutePosition.X) / SliderBar.AbsoluteSize.X, 0, 1)
-	SliderFill.Size = UDim2.new(pos, 0, 1, 0)
-	auraRadius = math.floor(5 + (pos * 55)) -- Rango de 5 a 60 studs
+	local x = math.clamp((input.Position.X - SliderBar.AbsolutePosition.X) / math.max(SliderBar.AbsoluteSize.X, 1), 0, 1)
+	SliderFill.Size = UDim2.new(x, 0, 1, 0)
+	Knob.Position = UDim2.new(x, 0, 0.5, 0)
+	auraRadius = math.floor(AURA_MIN + (x * (AURA_MAX - AURA_MIN)))
 	RadiusLabel.Text = "Distancia del Aura: " .. auraRadius .. " studs"
 end
 
-SliderBar.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+local function isPointer(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+SliderContainer.InputBegan:Connect(function(input)
+	if isPointer(input) then
 		draggingSlider = true
+		ScrollFrame.ScrollingEnabled = false
 		updateSlider(input)
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+	if draggingSlider and (input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch) then
 		updateSlider(input)
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	if isPointer(input) then
 		draggingSlider = false
+		ScrollFrame.ScrollingEnabled = true
 	end
 end)
 
+local function restoreCollisions()
+	for part, value in pairs(originalCollide) do
+		if part and part.Parent then
+			pcall(function() part.CanCollide = value end)
+		end
+	end
+	table.clear(originalCollide)
+	partCache = {}
+end
+
 BlackHoleButton.MouseButton1Click:Connect(function()
-	blackHoleActive = not blackHoleActive
-	BlackHoleButton.Text = blackHoleActive and "Black Hole Aura: ON" or "Black Hole Aura: OFF"
-	BlackHoleButton.BackgroundColor3 = blackHoleActive and Color3.fromRGB(130, 50, 220) or Color3.fromRGB(170, 45, 45)
+	blackHoleOn = not blackHoleOn
+	BlackHoleButton.Text = blackHoleOn and "Black Hole Aura: ON" or "Black Hole Aura: OFF"
+	BlackHoleButton.BackgroundColor3 = blackHoleOn and Color3.fromRGB(130, 50, 220) or Color3.fromRGB(170, 45, 45)
+	if not blackHoleOn then
+		restoreCollisions()
+	end
 end)
 
--- Lógica física del Black Hole en órbita
+local function refreshPartCache(origin)
+	local list = {}
+	if origin then
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if #list >= MAX_PARTS then break end
+			if obj:IsA("BasePart") and not obj.Anchored then
+				local model = obj:FindFirstAncestorOfClass("Model")
+				local isPlayerChar = model and Players:GetPlayerFromCharacter(model)
+				if not isPlayerChar and not obj:IsDescendantOf(lp.Character) then
+					if (obj.Position - origin).Magnitude <= AURA_RANGE_STUDS then
+						list[#list + 1] = obj
+					end
+				end
+			end
+		end
+	end
+	partCache = list
+end
+
 RunService.Heartbeat:Connect(function(dt)
-	if not blackHoleActive then return end
+	if not blackHoleOn then return end
 	local char = lp.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not hrp then return end
 
-	orbitAngle = orbitAngle + (dt * 2.5) -- Velocidad de giro alrededor del jugador
-	local unanchoredParts = {}
-
-	-- Buscar objetos desanclados en todo el mapa
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("BasePart") and not obj.Anchored and not obj:IsDescendantOf(char) then
-			-- Ignorar piezas de otros jugadores
-			local model = obj:FindFirstAncestorOfClass("Model")
-			if not (model and Players:GetPlayerFromCharacter(model)) then
-				table.insert(unanchoredParts, obj)
-			end
-		end
+	rescanTimer += dt
+	if rescanTimer >= RESCAN_INTERVAL then
+		rescanTimer = 0
+		refreshPartCache(hrp.Position)
 	end
 
-	local total = #unanchoredParts
+	orbitAngle += dt * 2.5
+	local total = #partCache
 	if total == 0 then return end
 
-	for i, part in ipairs(unanchoredParts) do
+	for i = total, 1, -1 do
+		local part = partCache[i]
+		if not part or not part.Parent then
+			table.remove(partCache, i)
+			continue
+		end
+
+		if originalCollide[part] == nil then
+			originalCollide[part] = part.CanCollide
+		end
 		part.CanCollide = false
-		-- Distribuir objetos equitativamente en círculo alrededor del jugador
+
 		local angle = orbitAngle + ((i / total) * math.pi * 2)
-		local heightOffset = math.sin(orbitAngle * 2 + i) * 2 -- Efecto flotante vertical
-		local targetPos = hrp.Position + Vector3.new(math.cos(angle) * auraRadius, heightOffset, math.sin(angle) * auraRadius)
-		
-		local direction = (targetPos - part.Position)
-		part.AssemblyLinearVelocity = direction * 12
-		part.AssemblyAngularVelocity = Vector3.new(5, 5, 5)
+		local heightOffset = math.sin(orbitAngle * 2 + i) * 2
+		local target = hrp.Position + Vector3.new(math.cos(angle) * auraRadius, heightOffset, math.sin(angle) * auraRadius)
+
+		pcall(function()
+			part.AssemblyLinearVelocity = (target - part.Position) * 12
+			part.AssemblyAngularVelocity = Vector3.new(5, 5, 5)
+		end)
 	end
 end)
 
 -- ==========================================
--- 2. CONTROL DE ANIMACIONES (ON / STOP)
+-- CONTROL DE ANIMACIÓN
 -- ==========================================
 createSectionTitle("--- CONTROL DE ANIMACIÓN ---", 10)
 
-local StatusAnimLabel = Instance.new("TextLabel")
-StatusAnimLabel.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-StatusAnimLabel.Size = UDim2.new(1, -6, 0, 24)
-StatusAnimLabel.Font = Enum.Font.GothamBold
-StatusAnimLabel.Text = "Estado: OFF (Sin animación)"
-StatusAnimLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
-StatusAnimLabel.TextSize = 12
-StatusAnimLabel.LayoutOrder = 11
-StatusAnimLabel.Parent = ScrollFrame
-Instance.new("UICorner", StatusAnimLabel).CornerRadius = UDim.new(0, 6)
-
 local StopAnimButton = createButton("STOP ANIMACIÓN", Color3.fromRGB(200, 40, 40), 12)
 
-local currentTrack = nil
-local activeEmoteButton = nil
-local activePackButton = nil
-local originalAnimIds = {}
-
--- Guardar animaciones originales del script Animate
-local function saveOriginalAnimations(char)
-	local animate = char:FindFirstChild("Animate")
-	if not animate or next(originalAnimIds) ~= nil then return end
-	for _, folder in ipairs(animate:GetChildren()) do
-		if folder:IsA("StringValue") then
-			originalAnimIds[folder.Name] = {}
-			for _, anim in ipairs(folder:GetChildren()) do
-				if anim:IsA("Animation") then
-					originalAnimIds[folder.Name][anim.Name] = anim.AnimationId
-				end
-			end
-		end
-	end
-end
-
-local function stopAllAnimations()
-	if currentTrack then
-		currentTrack:Stop()
-		currentTrack:Destroy()
-		currentTrack = nil
-	end
-
-	local char = lp.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
-			if track.Priority == Enum.AnimationPriority.Action4 then
-				track:Stop()
-			end
-		end
-	end
-
-	if activeEmoteButton then
-		activeEmoteButton.BackgroundColor3 = Color3.fromRGB(45, 95, 175)
-		activeEmoteButton = nil
-	end
-
-	StatusAnimLabel.Text = "Estado: OFF (Detenida)"
-	StatusAnimLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
-end
-
 StopAnimButton.MouseButton1Click:Connect(function()
-	stopAllAnimations()
-	-- También restaurar el pack original si había uno activo
-	local char = lp.Character
-	local animate = char and char:FindFirstChild("Animate")
-	if animate and next(originalAnimIds) ~= nil then
-		for folderName, anims in pairs(originalAnimIds) do
-			local folder = animate:FindFirstChild(folderName)
-			if folder then
-				for animName, id in pairs(anims) do
-					local animObj = folder:FindFirstChild(animName)
-					if animObj then animObj.AnimationId = id end
-				end
-			end
-		end
-	end
-	if activePackButton then
-		activePackButton.BackgroundColor3 = Color3.fromRGB(115, 55, 165)
-		activePackButton = nil
-	end
+	stopAllAnimations(true)
 end)
 
 -- ==========================================
--- 3. EMOTES / GOLPES INSTANTÁNEOS
+-- EMOTES
 -- ==========================================
 createSectionTitle("--- GOLPES Y EMOTES ---", 15)
 
-local cachedAnimations = {}
+local animCache = {}
 
-local function getRealAnimationFromAsset(assetId)
-	if cachedAnimations[assetId] then
-		return cachedAnimations[assetId]
-	end
-	
-	local success, objects = pcall(function()
+local function resolveAnimation(assetId)
+	if animCache[assetId] then return animCache[assetId] end
+
+	local ok, objects = pcall(function()
 		return game:GetObjects("rbxassetid://" .. tostring(assetId))
 	end)
 
-	if success and objects and #objects > 0 then
-		local rootObj = objects[1]
-		if rootObj:IsA("Animation") then
-			cachedAnimations[assetId] = rootObj
-			return rootObj
+	if ok and objects and #objects > 0 then
+		local root = objects[1]
+		if root:IsA("Animation") then
+			animCache[assetId] = root
+			return root
 		end
-		local foundAnim = rootObj:FindFirstChildWhichIsA("Animation", true)
-		if foundAnim then
-			cachedAnimations[assetId] = foundAnim
-			return foundAnim
+		local found = root:FindFirstChildWhichIsA("Animation", true)
+		if found then
+			animCache[assetId] = found
+			return found
 		end
 	end
 
-	-- Fallback directo si ya es un ID de animación
-	local fallbackAnim = Instance.new("Animation")
-	fallbackAnim.AnimationId = "rbxassetid://" .. tostring(assetId)
-	return fallbackAnim
+	local fallback = Instance.new("Animation")
+	fallback.AnimationId = "rbxassetid://" .. tostring(assetId)
+	animCache[assetId] = fallback
+	return fallback
 end
 
-for i, emoteData in ipairs(EmotesList) do
-	local btn = createButton(emoteData.Name, Color3.fromRGB(45, 95, 175), 15 + i)
-	
+for i, emote in ipairs(EmotesList) do
+	local btn = createButton(emote.Name, Color3.fromRGB(45, 95, 175), 15 + i)
+
 	btn.MouseButton1Click:Connect(function()
 		local char = lp.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local animator = hum and hum:FindFirstChildOfClass("Animator")
 		if not animator then return end
 
-		stopAllAnimations()
+		stopAllAnimations(false)
 
-		local animObj = getRealAnimationFromAsset(emoteData.Id)
-		if animObj then
-			local ok, track = pcall(function()
-				return animator:LoadAnimation(animObj)
-			end)
-			if ok and track then
-				track.Priority = Enum.AnimationPriority.Action4
-				track.Looped = true
-				track:Play()
-				currentTrack = track
-				
-				btn.BackgroundColor3 = Color3.fromRGB(40, 175, 90)
-				activeEmoteButton = btn
-				StatusAnimLabel.Text = "Estado: ON (" .. emoteData.Name .. ")"
-				StatusAnimLabel.TextColor3 = Color3.fromRGB(100, 255, 130)
+		local animObj = resolveAnimation(emote.Id)
+		local ok, track = pcall(function()
+			return animator:LoadAnimation(animObj)
+		end)
+
+		if ok and track then
+			track.Priority = Enum.AnimationPriority.Action4
+			track.Looped = true
+			track:Play()
+			currentTrack = track
+
+			if activeEmoteButton then
+				activeEmoteButton.BackgroundColor3 = Color3.fromRGB(45, 95, 175)
 			end
+			btn.BackgroundColor3 = Color3.fromRGB(40, 175, 90)
+			activeEmoteButton = btn
+			setStatus("Estado: ON (" .. emote.Name .. ")", Color3.fromRGB(100, 255, 130))
 		end
 	end)
 end
 
 -- ==========================================
--- 4. PACKS DE ANIMACIÓN (BUNDLES)
+-- PACKS
 -- ==========================================
 createSectionTitle("--- PACKS DE ANIMACIÓN ---", 30)
 
-for i, packData in ipairs(PacksList) do
-	local btn = createButton(packData.Name, Color3.fromRGB(115, 55, 165), 30 + i)
-	
+local folderMap = {
+	idle = "idle", walk = "walk", run = "run", jump = "jump",
+	fall = "fall", climb = "climb", swim = "swim"
+}
+
+for i, pack in ipairs(PacksList) do
+	local btn = createButton(pack.Name, Color3.fromRGB(115, 55, 165), 30 + i)
+
 	btn.MouseButton1Click:Connect(function()
 		local char = lp.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local animate = char and char:FindFirstChild("Animate")
-		if not hum or not animate then return end
+		if not hum or not animate then
+			setStatus("Estado: sin carpeta Animate", Color3.fromRGB(255, 170, 90))
+			return
+		end
 
 		saveOriginalAnimations(char)
 		btn.Text = "Aplicando..."
 
 		task.spawn(function()
-			local success, bundleDetails = pcall(function()
-				return AssetService:GetBundleDetailsAsync(packData.BundleId)
+			local ok, details = pcall(function()
+				return AssetService:GetBundleDetailsAsync(pack.BundleId)
 			end)
 
-			if success and bundleDetails and bundleDetails.Items then
-				for _, item in ipairs(bundleDetails.Items) do
+			if ok and details and details.Items then
+				for _, item in ipairs(details.Items) do
 					if item.Type == "Asset" then
-						local animObj = getRealAnimationFromAsset(item.Id)
-						if animObj then
-							local nameLower = string.lower(item.Name)
-							local targetFolder = nil
-							if string.find(nameLower, "idle") then targetFolder = animate:FindFirstChild("idle")
-							elseif string.find(nameLower, "walk") then targetFolder = animate:FindFirstChild("walk")
-							elseif string.find(nameLower, "run") then targetFolder = animate:FindFirstChild("run")
-							elseif string.find(nameLower, "jump") then targetFolder = animate:FindFirstChild("jump")
-							elseif string.find(nameLower, "fall") then targetFolder = animate:FindFirstChild("fall")
-							elseif string.find(nameLower, "climb") then targetFolder = animate:FindFirstChild("climb")
-							elseif string.find(nameLower, "swim") then targetFolder = animate:FindFirstChild("swim")
+						local lower = string.lower(item.Name)
+						local targetName = nil
+						for key in pairs(folderMap) do
+							if string.find(lower, key, 1, true) then
+								targetName = key
+								break
 							end
+						end
 
-							if targetFolder then
-								for _, child in ipairs(targetFolder:GetChildren()) do
+						if targetName then
+							local folder = animate:FindFirstChild(targetName)
+							if folder then
+								local animObj = resolveAnimation(item.Id)
+								for _, child in ipairs(folder:GetChildren()) do
 									if child:IsA("Animation") then
 										child.AnimationId = animObj.AnimationId
 									end
@@ -539,54 +667,81 @@ for i, packData in ipairs(PacksList) do
 					end
 				end
 
-				-- Forzar reinicio de postura para que tome la nueva animación Idle al momento
-				hum:ChangeState(Enum.HumanoidStateType.Landed)
+				pcall(function() hum:ChangeState(Enum.HumanoidStateType.Landed) end)
 
 				if activePackButton then
 					activePackButton.BackgroundColor3 = Color3.fromRGB(115, 55, 165)
 				end
 				btn.BackgroundColor3 = Color3.fromRGB(40, 175, 90)
 				activePackButton = btn
-				StatusAnimLabel.Text = "Estado: ON (" .. packData.Name .. ")"
-				StatusAnimLabel.TextColor3 = Color3.fromRGB(100, 255, 130)
+				setStatus("Estado: ON (" .. pack.Name .. ")", Color3.fromRGB(100, 255, 130))
+			else
+				setStatus("Estado: fallo al cargar pack", Color3.fromRGB(255, 170, 90))
 			end
-			btn.Text = packData.Name
+
+			btn.Text = pack.Name
 		end)
 	end)
 end
 
 -- ==========================================
--- ARRASTRE Y MINIMIZADO DEL MENÚ
+-- REAPARICIÓN
+-- ==========================================
+lp.CharacterAdded:Connect(function()
+	flying = false
+	flyUp, flyDown = false, false
+	stopFly()
+	FlyButton.Text = "Fly (Volar): OFF"
+	FlyButton.BackgroundColor3 = Color3.fromRGB(170, 45, 45)
+	UpButton.Visible = false
+	DownButton.Visible = false
+	currentTrack = nil
+	setStatus("Estado: OFF (Respawn)", Color3.fromRGB(200, 200, 200))
+end)
+
+lp.CharacterRemoving:Connect(function(char)
+	originalCache[char] = nil
+end)
+
+-- ==========================================
+-- MINIMIZAR Y ARRASTRAR
 -- ==========================================
 local minimized = false
 MinButton.MouseButton1Click:Connect(function()
 	minimized = not minimized
 	ScrollFrame.Visible = not minimized
-	MainFrame.Size = minimized and UDim2.new(0, 240, 0, 38) or UDim2.new(0, 240, 0, 390)
+	MainFrame.Size = minimized and UDim2.new(0, 240, 0, 40) or UDim2.new(0, 240, 0, 400)
 	MinButton.Text = minimized and "+" or "-"
 end)
 
 local dragging, dragInput, dragStart, startPos
+
 TopBar.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	if isPointer(input) then
 		dragging = true
 		dragStart = input.Position
 		startPos = MainFrame.Position
 		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
 		end)
 	end
 end)
 
 TopBar.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+	if input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch then
 		dragInput = input
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if input == dragInput and dragging then
+	if dragging and input == dragInput then
 		local delta = input.Position - dragStart
-		MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		local vp = camera and camera.ViewportSize or Vector2.new(1280, 720)
+		local newX = math.clamp(startPos.X.Offset + delta.X, 0, vp.X - MainFrame.AbsoluteSize.X)
+		local newY = math.clamp(startPos.Y.Offset + delta.Y, 0, vp.Y - MainFrame.AbsoluteSize.Y)
+		MainFrame.Position = UDim2.new(startPos.X.Scale, newX, startPos.Y.Scale, newY)
 	end
 end)
